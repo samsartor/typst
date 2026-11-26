@@ -153,6 +153,11 @@ impl Introspection {
     {
         Self(Arc::new(inner))
     }
+
+    /// Try to downcast an erased introspection back to a strong type.
+    pub fn downcast<I: Introspect>(&self) -> Option<&I> {
+        (&*self.0 as &dyn Any).downcast_ref()
+    }
 }
 
 impl PartialEq for Introspection {
