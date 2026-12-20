@@ -107,12 +107,22 @@ pub enum HtmlNode {
     Element(HtmlElement),
     /// Layouted content that will be embedded into HTML as an SVG.
     Frame(HtmlFrame),
+    /// Opaque raw HTML markup emitted verbatim without escaping.
+    ///
+    /// Because the markup is unparsed, a single `Raw` node may correspond to
+    /// zero, one, or multiple browser DOM nodes.
+    Raw(EcoString, Span),
 }
 
 impl HtmlNode {
     /// Create a plain text node.
     pub fn text(text: impl Into<EcoString>, span: Span) -> Self {
         Self::Text(text.into(), span)
+    }
+
+    /// Create a raw HTML node.
+    pub fn raw(html: impl Into<EcoString>, span: Span) -> Self {
+        Self::Raw(html.into(), span)
     }
 
     /// Returns the span, if any.
@@ -122,6 +132,7 @@ impl HtmlNode {
             Self::Text(_, span) => *span,
             Self::Element(element) => element.span,
             Self::Frame(frame) => frame.span,
+            Self::Raw(_, span) => *span,
         }
     }
 }
@@ -149,8 +160,12 @@ pub trait HtmlSliceExt {
     /// Iterates over nodes alongside the indices as they would be observed in
     /// the final DOM.
     ///
-    /// - Tags receive the index of the preceding node and don't advance the
-    ///   cursor.
+    /// - Tags and empty [`HtmlNode::Raw`] nodes receive the index of the
+    ///   preceding node and don't advance the cursor.
+    ///
+    /// - Non-empty [`HtmlNode::Raw`] nodes are opaque and occupy one slot here;
+    ///   actual browser DOM indices of following siblings may differ if the raw
+    ///   fragment expands to zero or multiple DOM nodes.
     ///
     /// - For indexing purposes, consecutive text nodes are considered as
     ///   groups. They receive the same index as they are not distinguishable on
@@ -166,6 +181,7 @@ impl HtmlSliceExt for [HtmlNode] {
             let mut i = cursor;
             match child {
                 HtmlNode::Tag(_) => {}
+                HtmlNode::Raw(raw, _) if raw.is_empty() => {}
                 HtmlNode::Text(..) => was_text = true,
                 _ => {
                     cursor += usize::from(was_text);
@@ -563,6 +579,22 @@ mod tests {
         assert_eq!(
             nodes.iter_with_dom_indices().map(|(_, i)| i).collect::<Vec<_>>(),
             [0, 1, 2, 2, 2, 2, 3, 4, 4]
+        );
+    }
+
+    #[test]
+    fn test_iter_with_dom_indices_with_raw() {
+        let nodes = [
+            HtmlNode::text("A", Span::detached()),
+            HtmlNode::raw("", Span::detached()),
+            HtmlNode::text("B", Span::detached()),
+            HtmlNode::raw("<svg/>", Span::detached()),
+            HtmlNode::Element(HtmlElement::new(tag::span)),
+        ];
+
+        assert_eq!(
+            nodes.iter_with_dom_indices().map(|(_, i)| i).collect::<Vec<_>>(),
+            [0, 0, 0, 1, 2]
         );
     }
 }

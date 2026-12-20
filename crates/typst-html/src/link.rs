@@ -84,9 +84,12 @@ fn traverse(
                 traverse(work, targets, generator, &mut element.children);
             }
 
-            // When visiting text and the queue is non-empty, we generate a span
-            // and assign an ID.
-            HtmlNode::Text(..) => {
+            // When visiting text or opaque raw HTML and the queue is non-empty,
+            // we cannot inject an `id` directly, so wrap it in a `<span>` and
+            // assign the ID there. (For block/table raw fragments where `<span>`
+            // is not permitted, callers should attach the label to a structured
+            // wrapper element instead.)
+            HtmlNode::Text(..) | HtmlNode::Raw(..) => {
                 work.drain(|label| {
                     let mut element =
                         HtmlElement::new(tag::span).with_children(eco_vec![node.clone()]);

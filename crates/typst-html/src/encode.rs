@@ -92,6 +92,7 @@ fn write_node(w: &mut Writer, node: &HtmlNode, escape_text: bool) -> SourceResul
         HtmlNode::Text(text, span) => write_text(w, text, *span, escape_text)?,
         HtmlNode::Element(element) => write_element(w, element)?,
         HtmlNode::Frame(frame) => write_frame(w, frame),
+        HtmlNode::Raw(raw, _) => w.buf.push_str(raw),
     }
     Ok(())
 }
@@ -184,7 +185,7 @@ fn write_children(w: &mut Writer, element: &HtmlElement) -> SourceResult<()> {
         let pretty_around = match c {
             HtmlNode::Tag(_) => continue,
             HtmlNode::Element(child) => w.pretty && wants_pretty_around(child),
-            HtmlNode::Text(..) | HtmlNode::Frame(_) => false,
+            HtmlNode::Text(..) | HtmlNode::Frame(_) | HtmlNode::Raw(..) => false,
         };
 
         if core::mem::take(&mut indent) || pretty_around {
@@ -206,7 +207,11 @@ fn starts_with_newline(element: &HtmlElement) -> bool {
     for child in &element.children {
         match child {
             HtmlNode::Tag(_) => {}
-            HtmlNode::Text(text, _) => return text.starts_with(['\n', '\r']),
+            HtmlNode::Text(text, _) | HtmlNode::Raw(text, _) => {
+                if !text.is_empty() {
+                    return text.starts_with(['\n', '\r']);
+                }
+            }
             _ => return false,
         }
     }
@@ -277,7 +282,8 @@ fn walk_raw_text(
             HtmlNode::Tag(_) => continue,
             HtmlNode::Text(text, span) => f(text, *span)?,
             HtmlNode::Element(HtmlElement { span, .. })
-            | HtmlNode::Frame(HtmlFrame { span, .. }) => {
+            | HtmlNode::Frame(HtmlFrame { span, .. })
+            | HtmlNode::Raw(_, span) => {
                 bail!(*span, "HTML raw text element cannot have non-text children")
             }
         }
@@ -410,5 +416,94 @@ fn write_frame(w: &mut Writer, frame: &HtmlFrame) {
         }
     } else {
         w.buf.push_str(&svg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ecow::eco_vec;
+    use typst_library::introspection::EmptyIntrospector;
+    use typst_library::model::LateLinkResolver;
+    use typst_syntax::Span;
+
+    use super::*;
+
+    fn encode_root(root: &HtmlElement, pretty: bool) -> SourceResult<String> {
+        let empty = EmptyIntrospector;
+        let resolver = LateLinkResolver::new(None, &empty);
+        let w = Writer::new(resolver.track(), pretty);
+        html_impl(w, root)
+    }
+
+    #[test]
+    fn raw_node_emitted_verbatim_compact_and_pretty() {
+        let body = HtmlElement::new(tag::body).with_children(eco_vec![
+            HtmlElement::new(tag::p)
+                .with_children(eco_vec![
+                    HtmlNode::text("a ", Span::detached()),
+                    HtmlNode::raw("<b>b</b>", Span::detached()),
+                    HtmlNode::text(" c", Span::detached()),
+                ])
+                .into(),
+            HtmlNode::raw("<!-- note --><script>console.log(1)</script>", Span::detached()),
+        ]);
+        let root = HtmlElement::new(tag::html).with_children(eco_vec![body.into()]);
+
+        let compact = encode_root(&root, false).unwrap();
+        assert_eq!(
+            compact,
+            "<!DOCTYPE html><html><body><p>a <b>b</b> c</p><!-- note --><script>console.log(1)</script></body></html>",
+        );
+
+        let pretty = encode_root(&root, true).unwrap();
+        assert_eq!(
+            pretty,
+            "<!DOCTYPE html>\n<html>\n  <body>\n    <p>a <b>b</b> c</p>\n    <!-- note --><script>console.log(1)</script>\n  </body>\n</html>\n",
+        );
+    }
+
+    #[test]
+    fn raw_node_rejected_inside_raw_text_elements() {
+        for raw_tag in [tag::script, tag::style, tag::textarea, tag::title] {
+            let elem = HtmlElement::new(raw_tag)
+                .with_children(eco_vec![HtmlNode::raw("x", Span::detached())]);
+            let err = encode_root(&elem, false).unwrap_err();
+            assert!(
+                err[0].message.contains("cannot have non-text children"),
+                "unexpected error for {raw_tag}: {:?}",
+                err[0].message,
+            );
+        }
+    }
+
+    #[test]
+    fn raw_node_starts_with_newline_in_pre() {
+        for (children, expected) in [
+            (
+                eco_vec![HtmlNode::raw("\nline", Span::detached())],
+                "<!DOCTYPE html><pre>\n\nline</pre>",
+            ),
+            (
+                eco_vec![HtmlNode::raw("\r\nline", Span::detached())],
+                "<!DOCTYPE html><pre>\n\r\nline</pre>",
+            ),
+            (
+                eco_vec![
+                    HtmlNode::raw("", Span::detached()),
+                    HtmlNode::raw("\nline", Span::detached()),
+                ],
+                "<!DOCTYPE html><pre>\n\nline</pre>",
+            ),
+            (
+                eco_vec![
+                    HtmlNode::text("a", Span::detached()),
+                    HtmlNode::raw("\nb", Span::detached()),
+                ],
+                "<!DOCTYPE html><pre>a\nb</pre>",
+            ),
+        ] {
+            let pre = HtmlElement::new(tag::pre).with_children(children);
+            assert_eq!(encode_root(&pre, false).unwrap(), expected);
+        }
     }
 }

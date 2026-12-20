@@ -167,7 +167,10 @@ mod jump_from_document_sealed {
 
                         current_node = child;
                     }
-                    HtmlNode::Tag(_) | HtmlNode::Text(_, _) | HtmlNode::Frame(_) => {
+                    HtmlNode::Tag(_)
+                    | HtmlNode::Text(_, _)
+                    | HtmlNode::Frame(_)
+                    | HtmlNode::Raw(_, _) => {
                         return None;
                     }
                 }
@@ -453,7 +456,7 @@ fn find_in_elem(
                 result.extend(find_in_elem(e, span, current_position));
                 current_position.pop();
             }
-            HtmlNode::Text(_, node_span) => {
+            HtmlNode::Text(_, node_span) | HtmlNode::Raw(_, node_span) => {
                 if *node_span == span {
                     return vec![HtmlPosition::new(current_position.clone())];
                 }

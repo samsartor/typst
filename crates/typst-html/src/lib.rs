@@ -140,3 +140,23 @@ pub struct FrameElem {
     #[required]
     pub body: Content,
 }
+
+/// Raw HTML markup emitted verbatim into the output without escaping.
+///
+/// The payload is opaque trusted markup: it is not parsed into [`HtmlElement`]s,
+/// does not undergo HTML escaping, text show rules, or case transforms, and the
+/// caller is responsible for emitting valid HTML and avoiding ID collisions.
+///
+/// During realization, `RawHtmlElem` has neutral paragraph-grouping semantics
+/// (standalone raw markup is not wrapped in `<p>`; wrap in `box(..)` or place
+/// inside an explicit `html.p[..]` to keep it inline). Non-HTML export targets
+/// ignore it with the standard unsupported-element warning.
+///
+/// Not exposed in the standard `html` module; constructed by embedders
+/// (e.g. Twyla's `raw-html` builtin).
+#[elem]
+pub struct RawHtmlElem {
+    /// The raw HTML markup to splice verbatim.
+    #[required]
+    pub html: EcoString,
+}

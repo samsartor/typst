@@ -16,7 +16,8 @@ use typst_utils::SliceExt;
 
 use crate::fragment::{html_block_fragment, html_inline_fragment, html_math_fragment};
 use crate::{
-    FrameElem, HtmlElem, HtmlElement, HtmlFrame, HtmlNode, attr, css, property, tag,
+    FrameElem, HtmlElem, HtmlElement, HtmlFrame, HtmlNode, RawHtmlElem, attr, css,
+    property, tag,
 };
 
 /// What and how to convert.
@@ -152,6 +153,8 @@ fn handle(
         // be wrapped in a `box` to omit the `display` annotation.
         make_block_level(&mut node).unwrap();
         converter.push(node);
+    } else if let Some(elem) = child.to_packed::<RawHtmlElem>() {
+        converter.push(HtmlNode::raw(elem.html.clone(), elem.span()));
     } else {
         converter.engine.sink.warn(warning!(
             child.span(),
@@ -377,7 +380,9 @@ fn handle_box(
 /// If, however, the `display` property was set to something like `block`
 /// through a Typst `block` element, we need to unset it. Further, if a math
 /// element has its `display` attribute set to `block`, then we need to
-/// override it.
+/// override it. Opaque `HtmlNode::Raw` nodes have no structured CSS properties
+/// and are left untouched (callers using `box(raw-html(..))` are responsible
+/// for providing phrasing content).
 fn make_inline_level(node: &mut HtmlNode) {
     let mode = if let HtmlNode::Element(element) = node
         && element.tag == tag::mathml::math
@@ -489,11 +494,15 @@ fn make_block_level(node: &mut HtmlNode) -> Result<(), Unblockable> {
 #[derive(Debug, Copy, Clone)]
 struct Unblockable;
 
-/// Whether, apart from tags, the nodes comprise a single element or frame.
+/// Whether, apart from tags, the nodes comprise a single element, frame, or raw
+/// HTML node.
 fn to_lone_element(nodes: &mut EcoVec<HtmlNode>) -> Option<&mut HtmlNode> {
     let (start, end) = nodes.split_prefix_suffix(|node| matches!(node, HtmlNode::Tag(_)));
-    matches!(&nodes[start..end], [HtmlNode::Element(_) | HtmlNode::Frame(_)])
-        .then(|| &mut nodes.make_mut()[start])
+    matches!(
+        &nodes[start..end],
+        [HtmlNode::Element(_) | HtmlNode::Frame(_) | HtmlNode::Raw(..)]
+    )
+    .then(|| &mut nodes.make_mut()[start])
 }
 
 /// Sets the CSS `display` property for an element or frame.
@@ -549,7 +558,9 @@ impl Converter<'_, '_, '_> {
                     from: self.output.len(),
                 });
             }
-        } else if !matches!(node, HtmlNode::Tag(_)) {
+        } else if !matches!(node, HtmlNode::Tag(_))
+            && !matches!(&node, HtmlNode::Raw(raw, _) if raw.is_empty())
+        {
             self.flush_whitespace();
         }
 
@@ -645,6 +656,13 @@ impl<'a> Protector<'a> {
                     }
                 }
                 HtmlNode::Frame(_) => self.supportive(),
+                // Non-empty opaque raw markup is approximated as space-supporting;
+                // empty raw markup emits nothing and stays transparent.
+                HtmlNode::Raw(raw, _) => {
+                    if !raw.is_empty() {
+                        self.supportive();
+                    }
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 //! The space collapsing infrastructure for realization.
 
-use typst_html::HtmlElem;
+use typst_html::{HtmlElem, RawHtmlElem};
 use typst_library::foundations::{Content, StyleChain};
 use typst_library::introspection::TagElem;
 use typst_library::layout::HElem;
@@ -76,7 +76,11 @@ pub(crate) fn collapse_spaces(buf: &mut Vec<Pair>, start: usize) {
 
 /// Space collapsing state for general elements.
 pub(crate) fn collapse_state(content: &Content, styles: StyleChain) -> SpaceState {
-    if content.is::<TagElem>() {
+    if content.is::<TagElem>()
+        || content
+            .to_packed::<RawHtmlElem>()
+            .is_some_and(|elem| elem.html.is_empty())
+    {
         SpaceState::Invisible
     } else if let Some(elem) = content.to_packed::<HElem>() {
         if elem.amount.is_fractional() || elem.weak.get(styles) {

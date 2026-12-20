@@ -13,7 +13,7 @@ use bumpalo::Bump;
 use bumpalo::collections::{CollectIn, String as BumpString, Vec as BumpVec};
 use comemo::Track;
 use ecow::EcoString;
-use typst_html::HtmlElem;
+use typst_html::{HtmlElem, RawHtmlElem};
 use typst_library::diag::{At, SourceResult, bail, warning};
 use typst_library::engine::Engine;
 use typst_library::foundations::{
@@ -1064,6 +1064,8 @@ static PAR: GroupingRule = GroupingRule {
             } else {
                 GroupingEffect::Neutral
             }
+        } else if content.is::<RawHtmlElem>() {
+            GroupingEffect::Neutral
         } else {
             GroupingEffect::Interrupt
         }
